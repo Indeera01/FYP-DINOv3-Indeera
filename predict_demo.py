@@ -1,5 +1,6 @@
 import os
 import sys
+import re
 import subprocess
 import numpy as np
 import torch
@@ -23,6 +24,7 @@ EMBEDDINGS_FOLDER = "DEMO/embeddings-demo"
 MODEL_PATH = "temporal_cnn_dino_125.pth"
 NUM_FRAMES = 125
 EMB_DIM = 384
+DROPOUT = 0.3
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Occlusion settings
@@ -32,7 +34,7 @@ OCCLUSION_WINDOW = 5  # odd number recommended
 # Temporal CNN Model
 # -------------------------------
 class TemporalCNN(nn.Module):
-    def __init__(self, emb_dim=EMB_DIM, num_classes=2):
+    def __init__(self, emb_dim=EMB_DIM, num_classes=2, dropout=DROPOUT):
         super().__init__()
 
         self.temporal = nn.Sequential(
@@ -47,7 +49,10 @@ class TemporalCNN(nn.Module):
             nn.AdaptiveAvgPool1d(1)
         )
 
-        self.classifier = nn.Linear(128, num_classes)
+        self.classifier = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(128, num_classes)
+        )
 
     def forward(self, x):
         x = x.transpose(1, 2)  # (B, T, D) → (B, D, T)
@@ -123,6 +128,12 @@ def plot_temporal_anomaly(video_name, drops, save_dir):
     return out_path, heatmap_path
 
 
+def _sanitize_video_key(name: str) -> str:
+    """Filesystem-safe key from video stem, preserving the original name as closely as possible."""
+    safe = re.sub(r"[^\w\-\. ]+", "_", name).strip()
+    return safe if safe else "video"
+
+
 # -------------------------------
 # Main Pipeline
 # -------------------------------
@@ -183,9 +194,16 @@ def main():
     image_format = "png"
     
     processed_count = 0
-    for video_idx, video_path in enumerate(tqdm(sorted(video_files), desc="  Preprocessing"), start=1):
-        video_name = video_path.stem
-        output_dir = os.path.join(PREPROCESSED_FOLDER, f"video_{video_idx}")
+    used_keys = set()
+    for video_path in tqdm(sorted(video_files), desc="  Preprocessing"):
+        base_key = _sanitize_video_key(video_path.stem)
+        video_key = base_key
+        dedupe_idx = 2
+        while video_key in used_keys:
+            video_key = f"{base_key}_{dedupe_idx}"
+            dedupe_idx += 1
+        used_keys.add(video_key)
+        output_dir = os.path.join(PREPROCESSED_FOLDER, video_key)
         os.makedirs(output_dir, exist_ok=True)
         
         # Extract frames directly using FFmpeg

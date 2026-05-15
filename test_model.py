@@ -14,6 +14,7 @@ MODEL_PATH = "temporal_cnn_dino_125.pth"
 BATCH_SIZE = 8
 NUM_FRAMES = 125
 EMB_DIM = 384
+DROPOUT = 0.3
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 print("=" * 80)
@@ -62,7 +63,7 @@ class EmbeddingDataset(Dataset):
 # Temporal CNN Model (same as training)
 # -------------------------------
 class TemporalCNN(nn.Module):
-    def __init__(self, emb_dim=EMB_DIM, num_classes=2):
+    def __init__(self, emb_dim=EMB_DIM, num_classes=2, dropout=DROPOUT):
         super().__init__()
 
         self.temporal = nn.Sequential(
@@ -77,7 +78,10 @@ class TemporalCNN(nn.Module):
             nn.AdaptiveAvgPool1d(1)
         )
 
-        self.classifier = nn.Linear(128, num_classes)
+        self.classifier = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(128, num_classes)
+        )
 
     def forward(self, x):
         # x: (B, T, D) → (B, D, T)

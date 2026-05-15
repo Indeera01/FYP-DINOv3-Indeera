@@ -4,6 +4,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 from sklearn.metrics import accuracy_score
+from sklearn.utils.class_weight import compute_class_weight
 
 # -------------------------------
 # Configuration
@@ -13,6 +14,9 @@ VAL_FOLDER = "embeddings-validation"
 BATCH_SIZE = 8
 EPOCHS = 25
 LR = 1e-4
+WEIGHT_DECAY = 1e-4
+DROPOUT = 0.3
+LABEL_SMOOTHING = 0.1
 NUM_FRAMES = 125
 EMB_DIM = 384
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -23,8 +27,9 @@ print("=" * 60)
 print(f"📁 Training folder: {TRAIN_FOLDER}")
 print(f"📁 Validation folder: {VAL_FOLDER}")
 print(f"🖥️  Device: {DEVICE}")
-print(f"📊 Batch size: {BATCH_SIZE}, Epochs: {EPOCHS}, Learning rate: {LR}")
+print(f"📊 Batch size: {BATCH_SIZE}, Epochs: {EPOCHS}, LR: {LR}, Weight decay: {WEIGHT_DECAY}")
 print(f"🎬 Expected frames per video: {NUM_FRAMES}, Embedding dim: {EMB_DIM}")
+print(f"🛡️  Regularization: dropout={DROPOUT}, label_smoothing={LABEL_SMOOTHING}, class-weighted loss")
 print("=" * 60)
 
 # -------------------------------
@@ -61,7 +66,7 @@ class EmbeddingDataset(Dataset):
 # Temporal CNN Model
 # -------------------------------
 class TemporalCNN(nn.Module):
-    def __init__(self, emb_dim=EMB_DIM, num_classes=2):
+    def __init__(self, emb_dim=EMB_DIM, num_classes=2, dropout=DROPOUT):
         super().__init__()
 
         self.temporal = nn.Sequential(
@@ -76,7 +81,10 @@ class TemporalCNN(nn.Module):
             nn.AdaptiveAvgPool1d(1)
         )
 
-        self.classifier = nn.Linear(128, num_classes)
+        self.classifier = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(128, num_classes)
+        )
 
     def forward(self, x):
         # x: (B, T, D) → (B, D, T)
@@ -101,12 +109,23 @@ print(f"   Validation samples: {len(val_dataset)} ({val_dataset.labels.count(0)}
 print(f"   Train batches: {len(train_loader)}, Validation batches: {len(val_loader)}")
 print()
 
+# Compute class weights from training label distribution
+_cw = compute_class_weight(
+    class_weight="balanced",
+    classes=np.array([0, 1]),
+    y=np.array(train_dataset.labels)
+)
+class_weights = torch.tensor(_cw, dtype=torch.float32).to(DEVICE)
+print(f"⚖️  Class weights — real: {_cw[0]:.4f}, generated: {_cw[1]:.4f}")
+print()
+
 # -------------------------------
 # Training setup
 # -------------------------------
 model = TemporalCNN().to(DEVICE)
-criterion = nn.CrossEntropyLoss()
-optimizer = torch.optim.Adam(model.parameters(), lr=LR)
+criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=LABEL_SMOOTHING)
+optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
 
 # -------------------------------
 # Training loop
@@ -146,8 +165,11 @@ for epoch in range(EPOCHS):
             targets.extend(y.numpy())
 
     acc = accuracy_score(targets, preds)
+    current_lr = scheduler.get_last_lr()[0]
 
-    print(f"Epoch {epoch+1:02d}/{EPOCHS} | Loss: {avg_loss:.4f} | Val Acc: {acc:.4f}")
+    print(f"Epoch {epoch+1:02d}/{EPOCHS} | Loss: {avg_loss:.4f} | Val Acc: {acc:.4f} | LR: {current_lr:.2e}")
+
+    scheduler.step()
 
 # -------------------------------
 # Final Validation Results
