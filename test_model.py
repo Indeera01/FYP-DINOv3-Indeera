@@ -66,28 +66,37 @@ class TemporalCNN(nn.Module):
     def __init__(self, emb_dim=EMB_DIM, num_classes=2, dropout=DROPOUT):
         super().__init__()
 
-        self.temporal = nn.Sequential(
-            nn.Conv1d(emb_dim, 256, kernel_size=3, padding=1),
-            nn.BatchNorm1d(256),
-            nn.ReLU(),
-
-            nn.Conv1d(256, 128, kernel_size=3, padding=1),
+        self.branch3 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=3, padding=1),
             nn.BatchNorm1d(128),
             nn.ReLU(),
-
-            nn.AdaptiveAvgPool1d(1)
         )
-
+        self.branch5 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=5, padding=2),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+        )
+        self.branch7 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=7, padding=3),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+        )
+        self.merge = nn.Sequential(
+            nn.Conv1d(128 * 3, 128, kernel_size=3, padding=1),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool1d(1),
+        )
         self.classifier = nn.Sequential(
             nn.Dropout(dropout),
-            nn.Linear(128, num_classes)
+            nn.Linear(128, num_classes),
         )
 
     def forward(self, x):
         # x: (B, T, D) → (B, D, T)
         x = x.transpose(1, 2)
-        x = self.temporal(x)
-        x = x.squeeze(-1)
+        x = torch.cat([self.branch3(x), self.branch5(x), self.branch7(x)], dim=1)
+        x = self.merge(x).squeeze(-1)
         return self.classifier(x)
 
 

@@ -29,6 +29,8 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Occlusion settings
 OCCLUSION_WINDOW = 5  # odd number recommended
+NUM_TTA = 5           # inference passes to average; first pass is noise-free
+NOISE_STD_TTA = 0.01  # matches training NOISE_STD
 
 # -------------------------------
 # Temporal CNN Model
@@ -37,33 +39,56 @@ class TemporalCNN(nn.Module):
     def __init__(self, emb_dim=EMB_DIM, num_classes=2, dropout=DROPOUT):
         super().__init__()
 
-        self.temporal = nn.Sequential(
-            nn.Conv1d(emb_dim, 256, kernel_size=3, padding=1),
-            nn.BatchNorm1d(256),
-            nn.ReLU(),
-
-            nn.Conv1d(256, 128, kernel_size=3, padding=1),
+        self.branch3 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=3, padding=1),
             nn.BatchNorm1d(128),
             nn.ReLU(),
-
-            nn.AdaptiveAvgPool1d(1)
         )
-
+        self.branch5 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=5, padding=2),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+        )
+        self.branch7 = nn.Sequential(
+            nn.Conv1d(emb_dim, 128, kernel_size=7, padding=3),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+        )
+        self.merge = nn.Sequential(
+            nn.Conv1d(128 * 3, 128, kernel_size=3, padding=1),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool1d(1),
+        )
         self.classifier = nn.Sequential(
             nn.Dropout(dropout),
-            nn.Linear(128, num_classes)
+            nn.Linear(128, num_classes),
         )
 
     def forward(self, x):
         x = x.transpose(1, 2)  # (B, T, D) → (B, D, T)
-        x = self.temporal(x)
-        x = x.squeeze(-1)
+        x = torch.cat([self.branch3(x), self.branch5(x), self.branch7(x)], dim=1)
+        x = self.merge(x).squeeze(-1)
         return self.classifier(x)
 
 
 # -------------------------------
 # Temporal Occlusion
 # -------------------------------
+def predict_with_tta(model, embeddings, num_tta=NUM_TTA, noise_std=NOISE_STD_TTA):
+    """Average softmax probabilities over multiple noised passes for stable inference.
+    First pass uses the original embeddings; remaining passes add small Gaussian noise."""
+    probs_accum = np.zeros(2, dtype=np.float64)
+    with torch.no_grad():
+        for i in range(num_tta):
+            aug = embeddings if i == 0 else (
+                embeddings + np.random.randn(*embeddings.shape).astype(np.float32) * noise_std
+            )
+            x = torch.tensor(aug, dtype=torch.float32).unsqueeze(0).to(DEVICE)
+            probs_accum += torch.softmax(model(x), dim=1).cpu().numpy()[0]
+    return probs_accum / num_tta
+
+
 def temporal_occlusion_curve(model, embeddings, window):
     model.eval()
     T = embeddings.shape[0]
@@ -383,20 +408,12 @@ print("Embedding extraction complete!")
                 print()
                 continue
             
-            # Convert to tensor and add batch dimension
-            x = torch.tensor(embeddings, dtype=torch.float32).unsqueeze(0).to(DEVICE)
-            
-            # Make prediction on entire video
-            with torch.no_grad():
-                output = model(x)
-                probabilities = torch.softmax(output, dim=1)
-                prediction = torch.argmax(output, dim=1).item()
-                confidence = probabilities[0, prediction].item()
-            
-            # Get probabilities for both classes
-            prob_real = probabilities[0, 0].item()
-            prob_fake = probabilities[0, 1].item()
-            
+            avg_probs = predict_with_tta(model, embeddings)
+            prob_real = float(avg_probs[0])
+            prob_fake = float(avg_probs[1])
+            prediction = int(np.argmax(avg_probs))
+            confidence = float(avg_probs[prediction])
+
             # Determine label
             label = "GENERATED/DEEPFAKE" if prediction == 1 else "REAL"
             
