@@ -25,6 +25,15 @@ NUM_FRAMES = 125
 EMB_DIM = 384
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
+# Model architecture — "transformer" (default) or "cnn" (multi-scale CNN)
+MODEL_TYPE = "transformer"
+
+# Transformer head hyperparameters (used when MODEL_TYPE = "transformer")
+TRANSFORMER_HEADS = 8      # attention heads; EMB_DIM must be divisible by this
+TRANSFORMER_LAYERS = 2     # number of stacked TransformerEncoderLayer blocks
+TRANSFORMER_FFN_DIM = 512  # feed-forward hidden dimension inside each layer
+TRANSFORMER_ATTN_DROPOUT = 0.1
+
 print("=" * 60)
 print("🚀 Temporal CNN Training for Deepfake Detection")
 print("=" * 60)
@@ -36,6 +45,10 @@ print(f"🎬 Expected frames per video: {NUM_FRAMES}, Embedding dim: {EMB_DIM}")
 print(f"🛡️  Regularization: dropout={DROPOUT}, label_smoothing={LABEL_SMOOTHING}, class-weighted loss")
 print(f"🔀 Augmentation: noise_std={NOISE_STD}, frame_dropout={FRAME_DROPOUT_P}, mixup_alpha={MIXUP_ALPHA}")
 print(f"⏹️  Early stopping patience: {EARLY_STOP_PATIENCE} epochs")
+if MODEL_TYPE == "transformer":
+    print(f"🤖 Model: Transformer | heads={TRANSFORMER_HEADS}, layers={TRANSFORMER_LAYERS}, ffn={TRANSFORMER_FFN_DIM}")
+else:
+    print(f"🤖 Model: Multi-scale CNN | branches=3 (k=3,5,7)")
 print("=" * 60)
 
 # -------------------------------
@@ -123,6 +136,61 @@ class TemporalCNN(nn.Module):
 
 
 # -------------------------------
+# Transformer Temporal Head
+# -------------------------------
+class TemporalTransformer(nn.Module):
+    """Multi-head self-attention over the frame-embedding sequence.
+
+    A learnable CLS token is prepended and its output feeds the classifier.
+    Learnable positional encodings are added to the frame embeddings.
+    Uses pre-norm (norm_first=True) for more stable training.
+    """
+
+    def __init__(self, emb_dim=EMB_DIM, num_classes=2,
+                 num_heads=TRANSFORMER_HEADS, num_layers=TRANSFORMER_LAYERS,
+                 dim_feedforward=TRANSFORMER_FFN_DIM,
+                 attn_dropout=TRANSFORMER_ATTN_DROPOUT,
+                 classifier_dropout=DROPOUT, max_frames=NUM_FRAMES):
+        super().__init__()
+
+        self.cls_token = nn.Parameter(torch.randn(1, 1, emb_dim) * 0.02)
+        self.pos_embedding = nn.Parameter(torch.randn(1, max_frames, emb_dim) * 0.02)
+
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=emb_dim,
+            nhead=num_heads,
+            dim_feedforward=dim_feedforward,
+            dropout=attn_dropout,
+            batch_first=True,
+            norm_first=True,
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        self.norm = nn.LayerNorm(emb_dim)
+
+        self.classifier = nn.Sequential(
+            nn.Dropout(classifier_dropout),
+            nn.Linear(emb_dim, num_classes),
+        )
+
+    def forward(self, x):
+        # x: (B, T, D)
+        B = x.size(0)
+        x = x + self.pos_embedding                         # (B, T, D)
+        cls_tokens = self.cls_token.expand(B, -1, -1)      # (B, 1, D)
+        x = torch.cat([cls_tokens, x], dim=1)              # (B, T+1, D)
+        x = self.transformer(x)
+        x = self.norm(x[:, 0])                             # CLS output: (B, D)
+        return self.classifier(x)
+
+
+def build_model(emb_dim: int = EMB_DIM) -> nn.Module:
+    """Instantiate the temporal head selected by MODEL_TYPE."""
+    if MODEL_TYPE == "transformer":
+        return TemporalTransformer(emb_dim=emb_dim)
+    return TemporalCNN(emb_dim=emb_dim)
+
+
+# -------------------------------
 # Prepare data
 # -------------------------------
 train_dataset = EmbeddingDataset(TRAIN_FOLDER, augment=True)
@@ -150,7 +218,10 @@ print()
 # -------------------------------
 # Training setup
 # -------------------------------
-model = TemporalCNN().to(DEVICE)
+model = build_model().to(DEVICE)
+_n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+print(f"🏗️  {MODEL_TYPE.upper()} head — trainable parameters: {_n_params:,}")
+print()
 criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=LABEL_SMOOTHING)
 optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)

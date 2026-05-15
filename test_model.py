@@ -15,6 +15,11 @@ BATCH_SIZE = 8
 NUM_FRAMES = 125
 EMB_DIM = 384
 DROPOUT = 0.3
+MODEL_TYPE = "transformer"      # must match training — "transformer" or "cnn"
+TRANSFORMER_HEADS = 8
+TRANSFORMER_LAYERS = 2
+TRANSFORMER_FFN_DIM = 512
+TRANSFORMER_ATTN_DROPOUT = 0.1
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 print("=" * 80)
@@ -100,11 +105,63 @@ class TemporalCNN(nn.Module):
         return self.classifier(x)
 
 
+class TemporalTransformer(nn.Module):
+    """Multi-head self-attention over the frame-embedding sequence.
+
+    A learnable CLS token is prepended and its output feeds the classifier.
+    Learnable positional encodings are added to the frame embeddings.
+    Uses pre-norm (norm_first=True) for more stable training.
+    """
+
+    def __init__(self, emb_dim=EMB_DIM, num_classes=2,
+                 num_heads=TRANSFORMER_HEADS, num_layers=TRANSFORMER_LAYERS,
+                 dim_feedforward=TRANSFORMER_FFN_DIM,
+                 attn_dropout=TRANSFORMER_ATTN_DROPOUT,
+                 classifier_dropout=DROPOUT, max_frames=NUM_FRAMES):
+        super().__init__()
+
+        self.cls_token = nn.Parameter(torch.randn(1, 1, emb_dim) * 0.02)
+        self.pos_embedding = nn.Parameter(torch.randn(1, max_frames, emb_dim) * 0.02)
+
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=emb_dim,
+            nhead=num_heads,
+            dim_feedforward=dim_feedforward,
+            dropout=attn_dropout,
+            batch_first=True,
+            norm_first=True,
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        self.norm = nn.LayerNorm(emb_dim)
+
+        self.classifier = nn.Sequential(
+            nn.Dropout(classifier_dropout),
+            nn.Linear(emb_dim, num_classes),
+        )
+
+    def forward(self, x):
+        # x: (B, T, D)
+        B = x.size(0)
+        x = x + self.pos_embedding
+        cls_tokens = self.cls_token.expand(B, -1, -1)
+        x = torch.cat([cls_tokens, x], dim=1)
+        x = self.transformer(x)
+        x = self.norm(x[:, 0])
+        return self.classifier(x)
+
+
+def build_model(emb_dim: int = EMB_DIM) -> nn.Module:
+    """Instantiate the temporal head selected by MODEL_TYPE."""
+    if MODEL_TYPE == "transformer":
+        return TemporalTransformer(emb_dim=emb_dim)
+    return TemporalCNN(emb_dim=emb_dim)
+
+
 # -------------------------------
 # Load Model
 # -------------------------------
 print("⏳ Loading trained model...")
-model = TemporalCNN().to(DEVICE)
+model = build_model().to(DEVICE)
 
 if not os.path.exists(MODEL_PATH):
     print(f"❌ ERROR: Model file '{MODEL_PATH}' not found!")
