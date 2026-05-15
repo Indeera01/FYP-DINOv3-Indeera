@@ -128,17 +128,17 @@ def plot_temporal_anomaly(video_name, drops, save_dir):
 # -------------------------------
 def main():
     print("=" * 60)
-    print("🎬 DEMO Video Prediction Pipeline")
+    print("DEMO Video Prediction Pipeline")
     print("=" * 60)
-    print(f"📁 Demo folder: {DEMO_FOLDER}")
-    print(f"🖥️  Device: {DEVICE}")
-    print(f"📊 Model: {MODEL_PATH}")
+    print(f"Demo folder: {DEMO_FOLDER}")
+    print(f"Device: {DEVICE}")
+    print(f"Model: {MODEL_PATH}")
     print("=" * 60)
     print()
 
     # Step 0: Check if DEMO folder exists and has videos
     if not os.path.exists(DEMO_FOLDER):
-        print(f"❌ Error: DEMO folder '{DEMO_FOLDER}' not found!")
+        print(f"Error: DEMO folder '{DEMO_FOLDER}' not found!")
         print(f"   Please create the folder and add video files to it.")
         sys.exit(1)
     
@@ -151,25 +151,25 @@ def main():
     video_files = list(video_files)  # Convert back to list
     
     if len(video_files) == 0:
-        print(f"❌ Error: No video files found in '{DEMO_FOLDER}' folder!")
+        print(f"Error: No video files found in '{DEMO_FOLDER}' folder!")
         print(f"   Supported formats: {', '.join(video_extensions)}")
         print(f"   Please add video files to the DEMO folder and run again.")
         sys.exit(1)
     
-    print(f"✅ Found {len(video_files)} video(s) in DEMO folder")
+    print(f"Found {len(video_files)} video(s) in DEMO folder")
     print()
 
     # Step 1: Check if model exists
     if not os.path.exists(MODEL_PATH):
-        print(f"❌ Error: Model file '{MODEL_PATH}' not found!")
+        print(f"Error: Model file '{MODEL_PATH}' not found!")
         print("   Please train the model using train_temporal_cnn.py first.")
         sys.exit(1)
     
-    print(f"✅ Model file found: {MODEL_PATH}")
+    print(f"Model file found: {MODEL_PATH}")
     print()
 
     # Step 2: Preprocess videos from DEMO folder (direct processing)
-    print("🔄 Step 1/3: Preprocessing videos...")
+    print("Step 1/3: Preprocessing videos...")
     print("-" * 60)
     
     # Create output directory
@@ -220,11 +220,11 @@ def main():
         if extracted > 0:
             processed_count += 1
     
-    print(f"\n✅ Preprocessing complete! Processed {processed_count}/{len(video_files)} videos")
+    print(f"\nPreprocessing complete! Processed {processed_count}/{len(video_files)} videos")
     print()
 
     # Step 3: Extract embeddings using a temporary script
-    print("🔄 Step 2/3: Extracting embeddings...")
+    print("   Step 2/3: Extracting embeddings...")
     print("-" * 60)
     
     # Create temporary extraction script
@@ -248,7 +248,7 @@ print("Loading DINOv3 model...")
 processor = AutoImageProcessor.from_pretrained(MODEL_NAME, token="{TOKEN}")
 model = AutoModel.from_pretrained(MODEL_NAME, token="{TOKEN}").to(DEVICE)
 model.eval()
-print("✅ Model loaded successfully!")
+print("Model loaded successfully!")
 print()
 
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
@@ -295,7 +295,7 @@ for video_dir in tqdm(video_dirs, desc="Extracting embeddings"):
         print(f"\\nWarning: Skipping {{video_dir}}: {{e}}")
 
 print()
-print("✅ Embedding extraction complete!")
+print("Embedding extraction complete!")
 """
     
     # Write to temporary file
@@ -312,7 +312,7 @@ print("✅ Embedding extraction complete!")
         print(result.stdout)
         
         if result.returncode != 0:
-            print(f"❌ Error during embedding extraction:")
+            print(f"Error during embedding extraction:")
             print(result.stderr)
             sys.exit(1)
     finally:
@@ -323,28 +323,28 @@ print("✅ Embedding extraction complete!")
     print()
 
     # Step 4: Load model and make predictions with temporal occlusion analysis
-    print("🔄 Step 3/3: Making predictions with temporal explainability...")
+    print("Step 3/3: Making predictions with temporal explainability...")
     print("-" * 60)
     
     # Load the trained model
     model = TemporalCNN().to(DEVICE)
     model.load_state_dict(torch.load(MODEL_PATH, map_location=DEVICE))
     model.eval()
-    print(f"✅ Model loaded from {MODEL_PATH}")
+    print(f"Model loaded from {MODEL_PATH}")
     print()
 
     # Get all embedding files
     if not os.path.exists(EMBEDDINGS_FOLDER):
-        print(f"❌ Embeddings folder not found: {EMBEDDINGS_FOLDER}")
+        print(f"Embeddings folder not found: {EMBEDDINGS_FOLDER}")
         sys.exit(1)
     
     embedding_files = sorted([f for f in os.listdir(EMBEDDINGS_FOLDER) if f.endswith(".npy")])
     
     if len(embedding_files) == 0:
-        print(f"❌ No embeddings found in {EMBEDDINGS_FOLDER}")
+        print(f"No embeddings found in {EMBEDDINGS_FOLDER}")
         sys.exit(1)
 
-    print(f"📊 Found {len(embedding_files)} video(s) to classify")
+    print(f"Found {len(embedding_files)} video(s) to classify")
     print("=" * 60)
     print()
 
@@ -359,7 +359,7 @@ print("✅ Embedding extraction complete!")
             
             # Validate shape
             if embeddings.shape != (NUM_FRAMES, EMB_DIM):
-                print(f"⚠️  Warning: Unexpected embedding shape for {video_name}: {embeddings.shape}")
+                print(f"   Warning: Unexpected embedding shape for {video_name}: {embeddings.shape}")
                 print(f"   Expected: ({NUM_FRAMES}, {EMB_DIM})")
                 print(f"   Skipping this video...")
                 print()
@@ -383,15 +383,15 @@ print("✅ Embedding extraction complete!")
             label = "GENERATED/DEEPFAKE" if prediction == 1 else "REAL"
             
             # Print overall results with nice formatting
-            print(f"📹 Video: {video_name}")
-            print(f"   🎯 Prediction: {label}")
-            print(f"   💯 Confidence: {confidence * 100:.2f}%")
-            print(f"   📊 Probabilities:")
+            print(f" Video: {video_name}")
+            print(f"      Prediction: {label}")
+            print(f"      Confidence: {confidence * 100:.2f}%")
+            print(f"      Probabilities:")
             print(f"      • Real: {prob_real * 100:.2f}%")
             print(f"      • Generated/Deepfake: {prob_fake * 100:.2f}%")
             
             # Perform temporal occlusion analysis
-            print(f"\n   🔍 Temporal Occlusion Analysis:")
+            print(f"\n      Temporal Occlusion Analysis:")
             print(f"   {'-' * 50}")
             
             drops, base_prob = temporal_occlusion_curve(
@@ -409,13 +409,13 @@ print("✅ Embedding extraction complete!")
                 video_name, drops, EMBEDDINGS_FOLDER
             )
             
-            print(f"   📈 Plots saved:")
+            print(f"      Plots saved:")
             print(f"      • {curve_path}")
             print(f"      • {heatmap_path}")
             
             # Show top influential frames
             top_idx = np.argsort(drops)[::-1][:10]
-            print(f"\n   ⚠️  Top 10 Most Influential Frames (highest contribution to detection):")
+            print(f"\n       Top 10 Most Influential Frames (highest contribution to detection):")
             for i, frame_num in enumerate(top_idx, 1):
                 print(f"      {i:2d}. Frame {frame_num:3d}  (ΔP = {drops[frame_num]:.4f})")
             
@@ -424,19 +424,19 @@ print("✅ Embedding extraction complete!")
             max_drop = np.max(drops)
             min_drop = np.min(drops)
             
-            print(f"\n   📈 Frame Statistics:")
-            print(f"      • Average contribution: {avg_drop:.4f}")
-            print(f"      • Maximum contribution: {max_drop:.4f}")
-            print(f"      • Minimum contribution: {min_drop:.4f}")
-            print(f"      • Frames analyzed: {NUM_FRAMES}")
+            print(f"\n      Frame Statistics:")
+            print(f"      - Average contribution: {avg_drop:.4f}")
+            print(f"      - Maximum contribution: {max_drop:.4f}")
+            print(f"      - Minimum contribution: {min_drop:.4f}")
+            print(f"      - Frames analyzed: {NUM_FRAMES}")
             print()
             
         except Exception as e:
-            print(f"❌ Error processing {video_name}: {e}")
+            print(f"   Error processing {video_name}: {e}")
             print()
 
     print("=" * 60)
-    print("🎉 Prediction complete!")
+    print("   Prediction complete!")
     print("=" * 60)
 
 
